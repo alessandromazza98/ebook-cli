@@ -616,6 +616,17 @@ fn zlibrary_metadata_is_guest_eligible_without_seeders_and_validates_identifiers
     assert!(crate::zlibrary::parse_release(&v).is_err());
 }
 #[test]
+fn zlibrary_guest_search_sets_mobile_api_source() {
+    let http = reqwest::blocking::Client::new();
+    let url = reqwest::Url::parse("https://example.org/eapi/book/search").unwrap();
+    let request = crate::zlibrary::search_request(&http, url, "Alice")
+        .build()
+        .unwrap();
+    assert_eq!(request.headers()["source"], "android");
+    assert!(!request.headers().contains_key("authorization"));
+    assert!(!request.headers().contains_key("cookie"));
+}
+#[test]
 fn zlibrary_response_errors_are_explicit_and_do_not_include_raw_payloads() {
     use crate::zlibrary::decode;
     use reqwest::StatusCode;
@@ -647,6 +658,15 @@ fn zlibrary_response_errors_are_explicit_and_do_not_include_raw_payloads() {
     .unwrap_err();
     assert_eq!(error.code, "zlibrary_guest_unavailable");
     assert!(!error.message.contains("secret"));
+    let denied = decode(
+        StatusCode::BAD_REQUEST,
+        br#"{"success":0,"error":"Access denied"}"#,
+    )
+    .unwrap_err();
+    assert_eq!(denied.code, "zlibrary_guest_unavailable");
+    assert!(!denied.retryable);
+    let other = decode(StatusCode::BAD_REQUEST, b"other error").unwrap_err();
+    assert_eq!(other.code, "dependency_unavailable");
     assert_eq!(
         decode(StatusCode::OK, b"non JSON").unwrap_err().code,
         "invalid_upstream_response"

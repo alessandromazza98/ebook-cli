@@ -199,7 +199,11 @@ pub(crate) fn decode(status: reqwest::StatusCode, body: &[u8]) -> Result<Value> 
     {
         return Err(guest_blocked());
     }
-    if matches!(status.as_u16(), 401 | 403) {
+    let access_denied = status == reqwest::StatusCode::BAD_REQUEST
+        && parsed
+            .as_ref()
+            .is_ok_and(|v| v["success"] == 0 && v["error"] == "Access denied");
+    if matches!(status.as_u16(), 401 | 403) || access_denied {
         return Err(Error::new(
             "zlibrary_guest_unavailable",
             "Z-Library refused guest access to this operation; no account login will be attempted",
@@ -311,21 +315,22 @@ pub(crate) fn parse_release(v: &Value) -> Result<Release> {
         restrictions,
     })
 }
+pub(crate) fn search_request(http: &Client, url: Url, query: &str) -> RequestBuilder {
+    // The mobile EAPI requires a source on guest searches even with a valid form.
+    http.post(url).header("source", "android").form(&[
+        ("message", query),
+        ("extensions[]", "epub"),
+        ("page", "1"),
+        ("limit", "50"),
+    ])
+}
 pub fn search(c: &Config, query: &str, deadline: Instant) -> Result<Value> {
     let z = configured(c)?;
     let url = origin(&z.base_url)?
         .join("eapi/book/search")
         .map_err(|_| malformed())?;
     let (http, _) = client()?;
-    let data = metadata(
-        http.post(url).form(&[
-            ("message", query),
-            ("extensions[]", "epub"),
-            ("page", "1"),
-            ("limit", "50"),
-        ]),
-        deadline,
-    )?;
+    let data = metadata(search_request(&http, url, query), deadline)?;
     let rows = data["books"]
         .as_array()
         .filter(|r| r.len() <= 50)
